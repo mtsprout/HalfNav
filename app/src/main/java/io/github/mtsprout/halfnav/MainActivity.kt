@@ -99,6 +99,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mtsprout.halfnav.core.Geo
 import io.github.mtsprout.halfnav.core.LatLng
 import io.github.mtsprout.halfnav.core.Place
+import io.github.mtsprout.halfnav.core.PlaceKind
+import io.github.mtsprout.halfnav.core.Suggestion
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -333,6 +335,10 @@ private fun App(vm: TripViewModel, dark: Boolean) {
                         if (pickingHome) vm.setHome(it) else vm.select(it)
                         focusManager.clearFocus()
                     },
+                    onPickSuggestion = {
+                        vm.pickSuggestion(it) // before clearing focus, which ends Home picking
+                        focusManager.clearFocus()
+                    },
                 )
             } else {
                 if (selected == null && state is UiState.Idle) {
@@ -565,10 +571,13 @@ private fun Suggestions(
     here: LatLng?,
     maxHeight: androidx.compose.ui.unit.Dp,
     onPick: (Place) -> Unit,
+    onPickSuggestion: (Suggestion) -> Unit,
 ) {
     val showRecent = search.query.isBlank()
-    val items = if (showRecent) recent else search.results
-    if (items.isEmpty() && !search.searching && search.error == null && (showRecent || search.query.length < 2)) return
+    val places = if (showRecent) recent else search.results
+    val suggestions = if (showRecent) emptyList() else search.suggestions
+    val empty = places.isEmpty() && suggestions.isEmpty()
+    if (empty && !search.searching && search.error == null && (showRecent || search.query.length < 2)) return
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -577,7 +586,7 @@ private fun Suggestions(
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             if (showRecent) SectionLabel("Recent")
-            if (search.searching && items.isEmpty()) {
+            if (search.searching && empty) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
@@ -585,12 +594,32 @@ private fun Suggestions(
                 }
             }
             search.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            if (!showRecent && !search.searching && search.error == null && items.isEmpty()) {
+            if (!showRecent && !search.searching && search.error == null && empty) {
                 Text("No results for \"${search.query}\"", Modifier.padding(16.dp))
             }
-            items.forEachIndexed { i, place ->
+            places.forEachIndexed { i, place ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp))
                 PlaceRow(place, here, onClick = { onPick(place) })
+            }
+            suggestions.forEachIndexed { i, s ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp))
+                ResultRow(
+                    kind = s.kind,
+                    name = s.name,
+                    where = listOfNotNull(s.locality, s.category?.replaceFirstChar { it.uppercase() }),
+                    address = s.address.takeIf { it != s.locality },
+                    meters = s.distanceMeters,
+                    onClick = { onPickSuggestion(s) },
+                )
+            }
+            if (suggestions.isNotEmpty()) {
+                // Google's terms ask for attribution where its suggestions are shown without its map.
+                Text(
+                    "Search by Google",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
         }
     }
@@ -607,7 +636,26 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun PlaceRow(place: Place, here: LatLng?, onClick: () -> Unit) {
+private fun PlaceRow(place: Place, here: LatLng?, onClick: () -> Unit) = ResultRow(
+    kind = place.kind,
+    name = place.name,
+    // Town first, so look-alike names ("Sts Peter & Paul" in two states) can't be confused.
+    where = listOfNotNull(place.locality, place.category?.replaceFirstChar { it.uppercase() }),
+    // A city's address is just its own town line again.
+    address = place.address.takeIf { it != place.locality },
+    meters = here?.let { Geo.distanceMeters(it, place.latLng) },
+    onClick = onClick,
+)
+
+@Composable
+private fun ResultRow(
+    kind: PlaceKind?,
+    name: String,
+    where: List<String>,
+    address: String?,
+    meters: Double?,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -615,12 +663,10 @@ private fun PlaceRow(place: Place, here: LatLng?, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(placeIcon(place.kind), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(placeIcon(kind), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(place.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // Town first, so look-alike names ("Sts Peter & Paul" in two states) can't be confused.
-            val where = listOfNotNull(place.locality, place.category?.replaceFirstChar { it.uppercase() })
+            Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (where.isNotEmpty()) {
                 Text(
                     where.joinToString(" · "),
@@ -630,10 +676,9 @@ private fun PlaceRow(place: Place, here: LatLng?, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            // A city's address is just its own town line again.
-            if (place.address != place.locality) {
+            if (!address.isNullOrBlank()) {
                 Text(
-                    place.address,
+                    address,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -641,10 +686,10 @@ private fun PlaceRow(place: Place, here: LatLng?, onClick: () -> Unit) {
                 )
             }
         }
-        here?.let {
+        meters?.let {
             Spacer(Modifier.width(8.dp))
             Text(
-                formatMiles(Geo.metersToMiles(Geo.distanceMeters(it, place.latLng))),
+                formatMiles(Geo.metersToMiles(it)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

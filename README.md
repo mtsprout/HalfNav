@@ -78,6 +78,14 @@ By default HalfNav switches to a dark map and dark panels at official sunset whe
      ```
      TOMTOM_KEY=your-key-here
      ```
+   - Optional, for much better place search on Android: a **Google Places API key**. Google then suggests places as you type. When you pick one, HalfNav looks it up with TomTom, so the map, route and saved places all use TomTom, as Google's terms require for a non-Google map. Without this key, search uses TomTom.
+     - In the Google Cloud console, create a project and link a billing account. Google requires a card, but one person's searches stay far inside the free monthly allowance.
+     - Enable **Places API (New)**, then go to **APIs & Services → Credentials** and create an API key. Restrict it to Places API (New). Optionally restrict it to Android apps too, using the package `io.github.mtsprout.halfnav` and your signing certificate's SHA-1.
+     - Optionally, cap Autocomplete requests per day under the API's **Quotas** page.
+     - Add it to `local.properties`:
+       ```
+       GOOGLE_PLACES_KEY=your-key-here
+       ```
 2. **Install Android Studio** (a recent version; this project uses Android Gradle Plugin 8.7). Download it from <https://developer.android.com/studio> and follow its setup wizard, which installs the Android SDK.
 3. Open the `HalfNav` folder in Android Studio and let it sync.
 
