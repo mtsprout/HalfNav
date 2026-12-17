@@ -11,6 +11,7 @@ import io.github.mtsprout.halfnav.core.ParkingLot
 import io.github.mtsprout.halfnav.core.Place
 import io.github.mtsprout.halfnav.core.SearchRanking
 import io.github.mtsprout.halfnav.core.Route
+import io.github.mtsprout.halfnav.core.Suggestion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,8 @@ sealed interface UiState {
 data class SearchState(
     val query: String = "",
     val results: List<Place> = emptyList(),
+    /** Google's suggestions; when there are any, [results] is empty. */
+    val suggestions: List<Suggestion> = emptyList(),
     val searching: Boolean = false,
     val error: String? = null,
 )
@@ -103,16 +106,47 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch { runSearch(q, typeahead = false) }
     }
 
-    private suspend fun runSearch(q: String, typeahead: Boolean) {
+    /**
+     * [tomTomOnly] is for addresses opened from other apps, which TomTom finds well and which
+     * need real places (with positions) to pick from straight away.
+     */
+    private suspend fun runSearch(q: String, typeahead: Boolean, tomTomOnly: Boolean = false) {
         _search.value = _search.value.copy(searching = true)
         // Without a position, results aren't ranked by distance and show no mileage, which makes
         // a same-named place in another state easy to pick by mistake.
         if (_here.value == null) Locations.lastKnown(context)?.let { _here.value = it }
         _search.value = try {
-            SearchState(query = q, results = TomTomClient.search(q, _here.value, typeahead))
+            val found = if (tomTomOnly) {
+                SearchResults(places = TomTomClient.search(q, _here.value, typeahead))
+            } else {
+                PlaceSearch.run(context, q, _here.value, typeahead)
+            }
+            SearchState(query = q, results = found.places, suggestions = found.suggestions)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             SearchState(query = q, error = "Search failed: ${e.message ?: "network error"}")
+        }
+    }
+
+    /**
+     * A Google suggestion was tapped: find it with TomTom, then select it (or save it as Home, if
+     * that's what the search was for).
+     */
+    fun pickSuggestion(s: Suggestion) {
+        val forHome = _pickingHome.value // read now: closing the keyboard stops Home picking
+        searchJob?.cancel()
+        _search.value = SearchState(query = s.name)
+        viewModelScope.launch {
+            _state.value = UiState.Working("Finding ${s.name} on the map…")
+            val place = try {
+                GooglePlacesClient.resolve(s, _here.value)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.value = UiState.Error(e.message ?: "Couldn't find that place.")
+                return@launch
+            }
+            _state.value = UiState.Idle
+            if (forHome) setHome(place) else select(place)
         }
     }
 
@@ -142,7 +176,7 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
             }
             val q = link.query ?: return@launch
             _search.value = SearchState(query = q)
-            runSearch(q, typeahead = false)
+            runSearch(q, typeahead = false, tomTomOnly = true)
             if (q.first().isDigit()) {
                 // A street address: the result that matches all of it, not the street it's on.
                 val results = _search.value.results

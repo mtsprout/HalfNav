@@ -43,13 +43,24 @@ object TomTomClient {
      * Places and addresses matching [query] ("The Alamo", "gas station", "123 Main St"), ranked with
      * a bias toward [near]. [typeahead] tunes results for partially typed text.
      */
-    suspend fun search(query: String, near: LatLng?, typeahead: Boolean): List<Place> {
+    suspend fun search(query: String, near: LatLng?, typeahead: Boolean): List<Place> =
+        SearchRanking.nearbyFirst(searchRaw(query, near, typeahead), near, query)
+
+    /**
+     * TomTom's own ranking for [query] near [near]; with [radiusMeters], only places within that
+     * distance of [near].
+     */
+    suspend fun searchRaw(
+        query: String,
+        near: LatLng?,
+        typeahead: Boolean = false,
+        radiusMeters: Int? = null,
+    ): List<Place> {
         val q = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
-        val bias = near?.let { "&lat=${it.lat}&lon=${it.lng}" }.orEmpty()
-        val places = TomTomSearchParser.parse(
+        val bias = near?.let { "&lat=${it.lat}&lon=${it.lng}" + radiusMeters?.let { r -> "&radius=$r" }.orEmpty() }.orEmpty()
+        return TomTomSearchParser.parse(
             get("$BASE/search/2/search/$q.json?key=${key()}&limit=10&typeahead=$typeahead$bias")
         )
-        return SearchRanking.nearbyFirst(places, near, query)
     }
 
     /** [place]'s own parking lot, if TomTom knows one (see [Parking.lotFor]). */

@@ -33,9 +33,11 @@ android {
         applicationId = "io.github.mtsprout.halfnav"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "2.5.2"
+        versionCode = 18
+        versionName = "2.6.0"
         buildConfigField("String", "TOMTOM_KEY", "\"${localProps.getProperty("TOMTOM_KEY", "")}\"")
+        // Optional: search suggestions from Google Places. Without it, search uses TomTom.
+        buildConfigField("String", "GOOGLE_PLACES_KEY", "\"${localProps.getProperty("GOOGLE_PLACES_KEY", "")}\"")
         // Shown on the splash screen, so you can tell which build is on the phone.
         buildConfigField("String", "BUILD_TIME", "\"${SimpleDateFormat("MMM d HH:mm").format(Date())}\"")
         buildConfigField("String", "GIT_REV", "\"${gitRevision()}\"")
